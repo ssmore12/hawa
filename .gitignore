@@ -79,3 +79,6 @@ Desktop.ini
 
 # clangd index cache
 .cache/
+
+# Local learning log / handoff notes (not published)
+PROGRESS.md
