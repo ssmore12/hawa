@@ -6,8 +6,8 @@
 #include "freertos/task.h"
 #include "scd41.h"
 #include "oled.h"
+#include "bme680.h"
 
-#define BME280_I2C_ADDRESS 0x77
 
 typedef struct {
     const char *name;
@@ -18,7 +18,7 @@ typedef struct {
 static const i2c_expected_t expected[] = {
     {"SCD41", SCD41_I2C_ADDRESS, true},
     {"OLED", OLED_I2C_ADDRESS, true},
-    {"BME280", BME280_I2C_ADDRESS, false},
+    {"BME680", BME680_I2C_ADDRESS, false},
 };
 
 // Function to check if expected devices are present on the I2C bus
@@ -72,7 +72,15 @@ void app_main(void) {
     ESP_LOGI("SCD41", "Adding SCD41 device to I2C bus...");
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &scd_device_config, &scd_device));
 
-        
+    // add the BME680 device to the I2C bus
+    i2c_device_config_t bme_device_config = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = BME680_I2C_ADDRESS,
+        .scl_speed_hz = 100000
+    };
+    i2c_master_dev_handle_t bme_device;
+    ESP_LOGI("BME680", "Adding BME680 device to I2C bus...");
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &bme_device_config, &bme_device));
 
     // add the OLED device to the I2C bus
     i2c_device_config_t oled_device_config = {
@@ -92,6 +100,23 @@ void app_main(void) {
     if (err != ESP_OK) {
         ESP_LOGE("SCD41", "restart failed: %s", esp_err_to_name(err));
     }
+    
+    uint8_t bme_id;
+    esp_err_t bme_err = bme680_read_chip_id(bme_device, &bme_id);
+    if (bme_err != ESP_OK) {
+        ESP_LOGE("BME680", "Failed to read chip ID: %s", esp_err_to_name(bme_err));
+    } else {
+        ESP_LOGI("BME680", "Chip ID: 0x%02X", bme_id);
+    }
+
+    uint32_t bme_raw_temp;
+    bme_err = bme680_read_raw_temp(bme_device, &bme_raw_temp);
+    if (bme_err != ESP_OK) {
+        ESP_LOGE("BME680", "Failed to read raw temperature: %s", esp_err_to_name(bme_err));
+    } else {
+        ESP_LOGI("BME680", "Raw temperature: %u", bme_raw_temp);
+    }
+
     int seconds_since_data = 0;
     while (1) {
         seconds_since_data++;
