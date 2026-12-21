@@ -123,11 +123,6 @@ float scd41_temp_c(uint16_t temp_raw) {
     return -45 + 175 * (temp_raw / 65535.0);
 }
 
-// Convert Celsius to Fahrenheit
-float scd41_temp_f(float temp_c) {
-    return (temp_c * 9 / 5) + 32;
-}
-
 // Convert raw humidity to percentage
 float scd41_rh_percent(uint16_t rh_raw) {
     return 100 * (rh_raw / 65535.0);
