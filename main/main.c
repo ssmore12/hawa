@@ -5,6 +5,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "scd41.h"
+#include "units.h"
 #include "oled.h"
 #include "bme680.h"
 
@@ -108,14 +109,20 @@ void app_main(void) {
     } else {
         ESP_LOGI("BME680", "Chip ID: 0x%02X", bme_id);
     }
-
-    uint32_t bme_raw_temp;
-    bme_err = bme680_read_raw_temp(bme_device, &bme_raw_temp);
+    bme680_t sensor;
+    bme_err = bme680_init(&sensor, bme_device);
     if (bme_err != ESP_OK) {
-        ESP_LOGE("BME680", "Failed to read raw temperature: %s", esp_err_to_name(bme_err));
+        ESP_LOGE("BME680", "Failed to initialize BME680");
     } else {
-        ESP_LOGI("BME680", "Raw temperature: %u", bme_raw_temp);
+        float temp_c;
+        bme_err = bme680_read_temp_c(&sensor, &temp_c);
+        if (bme_err != ESP_OK) {
+            ESP_LOGE("BME680", "Failed to read temp");
+        } else {
+            ESP_LOGI("BME680", "Read measurement: Temp=%.2f °C", temp_c);
+        }
     }
+    
 
     int seconds_since_data = 0;
     while (1) {
@@ -136,7 +143,7 @@ void app_main(void) {
                 oled_draw_string(fb, 0, 10, esp_err_to_name(err));
             } else {
                 seconds_since_data = 0;
-                float temperature = scd41_temp_f(scd41_temp_c(temp_raw));
+                float temperature = units_c_to_f(scd41_temp_c(temp_raw));
                 float humidity = scd41_rh_percent(rh_raw);
                 const char *quality = scd41_co2_quality(co2_raw);
 
