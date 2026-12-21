@@ -110,22 +110,28 @@ void app_main(void) {
         ESP_LOGI("BME680", "Chip ID: 0x%02X", bme_id);
     }
     bme680_t sensor;
+    bool bme680_ok = false;
     bme_err = bme680_init(&sensor, bme_device);
     if (bme_err != ESP_OK) {
         ESP_LOGE("BME680", "Failed to initialize BME680");
     } else {
-        float temp_c;
-        bme_err = bme680_read_temp_c(&sensor, &temp_c);
-        if (bme_err != ESP_OK) {
-            ESP_LOGE("BME680", "Failed to read temp");
-        } else {
-            ESP_LOGI("BME680", "Read measurement: Temp=%.2f °C", temp_c);
-        }
+        bme680_ok = true;
     }
     
 
     int seconds_since_data = 0;
     while (1) {
+        if (bme680_ok) {
+            float temp_c;
+            bme_err = bme680_read_temp_c(&sensor, &temp_c);
+            if (bme_err != ESP_OK) {
+                ESP_LOGE("BME680", "Failed to read temp");
+            } else {
+                ESP_LOGI("BME680", "Read measurement: Temp=%.2f °F", units_c_to_f(temp_c));
+            }
+        }
+
+
         seconds_since_data++;
         bool ready = false;
         esp_err_t err = scd41_data_ready(scd_device, &ready);
