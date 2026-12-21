@@ -123,11 +123,12 @@ void app_main(void) {
     while (1) {
         if (bme680_ok) {
             float temp_c;
-            bme_err = bme680_read_temp_c(&sensor, &temp_c);
+            uint32_t pressure_pa;
+            bme_err = bme680_read(&sensor, &temp_c, &pressure_pa);
             if (bme_err != ESP_OK) {
-                ESP_LOGE("BME680", "Failed to read temp");
+                ESP_LOGE("BME680", "Failed to read temp: %s", esp_err_to_name(bme_err));
             } else {
-                ESP_LOGI("BME680", "Read measurement: Temp=%.2f °F", units_c_to_f(temp_c));
+                ESP_LOGI("BME680", "Temp=%.2f °F, Pressure: %.1f hPa", units_c_to_f(temp_c), (unsigned long)pressure_pa / 100.0);
             }
         }
 

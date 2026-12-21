@@ -8,9 +8,22 @@
 #define BME680_I2C_ADDRESS 0x77
 
 typedef struct {
+    // TEMPERATURE CALIBRATION COEFFICIENTS
     uint16_t par_t1;
     int16_t par_t2;
     int8_t par_t3;
+
+    // PRESSURE CALIBRATION COEFFICIENTS
+    uint16_t par_p1;
+    int16_t par_p2;
+    int8_t par_p3;
+    int16_t par_p4;
+    int16_t par_p5;
+    int8_t par_p6;
+    int8_t par_p7;
+    int16_t par_p8;
+    int16_t par_p9;
+    uint8_t par_p10;
 } bme680_calib_t;
 
 typedef struct {
@@ -20,4 +33,4 @@ typedef struct {
 
 esp_err_t bme680_init(bme680_t *sensor, i2c_master_dev_handle_t dev);
 esp_err_t bme680_read_chip_id(i2c_master_dev_handle_t dev, uint8_t *id);
-esp_err_t bme680_read_temp_c(bme680_t * sensor, float *temp_c);
+esp_err_t bme680_read(bme680_t * sensor, float *temp_c, uint32_t *pressure_pa);
