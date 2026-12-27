@@ -24,6 +24,20 @@
 #define BME680_REG_PAR_P9_LSB 0x9E
 #define BME680_REG_PAR_P10 0xA0
 
+#define BME680_REG_PAR_G2_LSB 0xEB
+#define BME680_REG_RES_HEAT_VAL 0x00
+
+#define BME680_REG_RES_HEAT_0 0x5A
+#define BME680_REG_GAS_WAIT_0 0x64
+#define BME680_REG_GAS_WAIT_VAL 0x65 // 150ms
+#define BME680_REG_CTRL_GAS_1 0x71
+#define BME680_REG_GAS_1_VAL 0x10 // run_gas = 1 and nb_conv = 0
+
+#define BME680_REG_GAS_R_MSB 0x2A
+
+static const int64_t const_array1[16] = {2147483647, 2147483647, 2147483647, 2147483647, 2147483647, 2126008810, 2147483647, 2130303777, 2147483647, 2147483647, 2143188679, 2136746228, 2147483647, 2126008810, 2147483647, 2147483647};
+static const int64_t const_array2[16] = {4096000000, 2048000000, 1024000000, 512000000, 255744255, 127110228, 64000000, 32258064, 16016016, 8000000, 4000000, 2000000, 1000000, 500000, 250000, 125000};
+
 #define BME680_MAX_ATTEMPTS 100
 
 static esp_err_t bme680_read_reg(i2c_master_dev_handle_t dev, uint8_t reg, uint8_t *out, size_t len) {
@@ -69,8 +83,39 @@ static esp_err_t bme680_read_calib(i2c_master_dev_handle_t dev, bme680_calib_t *
     calib->par_p8 = (int16_t)((p_buf[BME680_REG_PAR_P8_LSB - BME680_REG_PAR_P1_LSB + 1] << 8) | (p_buf[BME680_REG_PAR_P8_LSB - BME680_REG_PAR_P1_LSB]));
     calib->par_p9 = (int16_t)((p_buf[BME680_REG_PAR_P9_LSB - BME680_REG_PAR_P1_LSB + 1] << 8) | (p_buf[BME680_REG_PAR_P9_LSB - BME680_REG_PAR_P1_LSB]));
     calib->par_p10 = (uint8_t)(p_buf[BME680_REG_PAR_P10 - BME680_REG_PAR_P1_LSB]);
+
+
+    uint8_t g_buf[4];
+    err = bme680_read_reg(dev, BME680_REG_PAR_G2_LSB, g_buf, sizeof(g_buf));
+    if (err != ESP_OK) {
+        return err;
+    }
+    calib->par_g1 = (int8_t)(g_buf[2]);
+    calib->par_g2 = (int16_t)(g_buf[1] << 8 | g_buf[0]);
+    calib->par_g3 = (int8_t)(g_buf[3]);
     
+    uint8_t g_buf2[5];
+    err = bme680_read_reg(dev, BME680_REG_RES_HEAT_VAL, g_buf2, sizeof(g_buf2));
+    if (err != ESP_OK) {
+        return err;
+    }
+    calib->res_heat_val = (int8_t)(g_buf2[0]);
+    calib->res_heat_range = (uint8_t)(g_buf2[2] >> 4) & 0x03;
+    calib->range_sw_err = ((int8_t)g_buf2[4]) >> 4;
+
     return ESP_OK;
+}
+
+static int32_t bme680_calc_res_heat(const bme680_calib_t *calib, int32_t target_c, int32_t amb_c) {
+    int32_t var1 = (((int32_t)amb_c * calib->par_g3) / 10) << 8;
+    int32_t var2 = (calib->par_g1 + 784) * (((((calib->par_g2 + 154009) * target_c * 5) / 100) + 3276800) / 10);
+    int32_t var3 = var1 + (var2 >> 1);
+    int32_t var4 = (var3 / (calib->res_heat_range + 4));
+    int32_t var5 = (131 * calib->res_heat_val) + 65536;
+    int32_t res_heat_x100 = (int32_t)(((var4 / var5) - 250) * 34);
+    int32_t res_heat_x = (uint8_t)((res_heat_x100 + 50) / 100);
+
+    return res_heat_x;
 }
 
 static int32_t bme680_compensate_temp(const bme680_calib_t *calib, uint32_t temp_adc, int32_t *t_fine) {
@@ -111,7 +156,13 @@ static uint32_t bme680_compensate_pressure(const bme680_calib_t *calib, uint32_t
     return press_comp;
 }
 
-static esp_err_t bme680_read_raw(i2c_master_dev_handle_t dev, uint32_t *raw_temp, uint32_t *raw_pressure) {
+static uint32_t bme680_calc_gas_res(const bme680_calib_t *calib, uint16_t gas_adc, uint8_t gas_range) {
+    int64_t var1 = (int64_t)(((1340 + (5 * (int64_t)calib->range_sw_err)) * ((int64_t)const_array1[gas_range])) >> 16);
+    int64_t var2 = (int64_t)(gas_adc << 15) - (int64_t)(1 << 24) + var1;
+    return (uint32_t)((((int64_t)(const_array2[gas_range] * (int64_t)var1) >> 9) + (var2 >> 1)) / var2);
+}
+
+static esp_err_t bme680_read_raw(i2c_master_dev_handle_t dev, bme_raw_t *raw_data) {
     // 1. configure humidity oversampling
     uint8_t osrs_h = 0x01; // Humidity oversampling x1
     esp_err_t hum_err = bme680_write_reg(dev, BME680_REG_CTRL_HUM, osrs_h);
@@ -157,29 +208,64 @@ static esp_err_t bme680_read_raw(i2c_master_dev_handle_t dev, uint32_t *raw_temp
         return err;
     }
     // 5. combine them into 20-bit number
-    *raw_pressure = (data[0] << 12) | (data[1] << 4) | (data[2] >> 4);
-    *raw_temp = (data[3] << 12) | (data[4] << 4) | (data[5] >> 4);
+    raw_data->pressure = (data[0] << 12) | (data[1] << 4) | (data[2] >> 4);
+    raw_data->temp = (data[3] << 12) | (data[4] << 4) | (data[5] >> 4);
+
+    uint8_t gas_buf[2];
+    err = bme680_read_reg(dev, BME680_REG_GAS_R_MSB, gas_buf, sizeof(gas_buf));
+    if (err != ESP_OK) {
+        return err;
+    }
+    raw_data->gas_res_adc = (uint16_t)((gas_buf[0] << 2) | (gas_buf[1] >> 6));
+    raw_data->gas_range = gas_buf[1] & 0x0F;
+    raw_data->gas_valid = (gas_buf[1] >> 5) & 1;
+    raw_data->heat_stab = (gas_buf[1] >> 4) & 1;
+
     return ESP_OK;
 }
 
 esp_err_t bme680_init(bme680_t *sensor, i2c_master_dev_handle_t dev) {
     sensor->dev = dev;
 
-    return bme680_read_calib(dev, &sensor->calib);
+    esp_err_t err = bme680_read_calib(dev, &sensor->calib);
+
+    if (err != ESP_OK) {
+        return err;
+    }
+    
+    int32_t res_heat = bme680_calc_res_heat(&sensor->calib, 320, 25);
+    err = bme680_write_reg(dev, BME680_REG_RES_HEAT_0, res_heat);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = bme680_write_reg(dev, BME680_REG_GAS_WAIT_0, BME680_REG_GAS_WAIT_VAL);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = bme680_write_reg(dev, BME680_REG_CTRL_GAS_1, BME680_REG_GAS_1_VAL);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    return err;
 }
 
-esp_err_t bme680_read(bme680_t *sensor, float *temp_c, uint32_t *pressure_pa) {
-    uint32_t raw_temp;
-    uint32_t raw_pressure;
+esp_err_t bme680_read(bme680_t *sensor, bme680_data_t *out) {
+    bme_raw_t raw_data;
 
-    esp_err_t err = bme680_read_raw(sensor->dev, &raw_temp, &raw_pressure);
+    esp_err_t err = bme680_read_raw(sensor->dev, &raw_data);
     if (err != ESP_OK) {
         return err;
     }
 
     int32_t t_fine;
-    int32_t temp = bme680_compensate_temp(&sensor->calib, raw_temp, &t_fine);
-    *pressure_pa = bme680_compensate_pressure(&sensor->calib, raw_pressure, t_fine);
-    *temp_c = temp / 100.0f;
+    int32_t temp = bme680_compensate_temp(&sensor->calib, raw_data.temp, &t_fine);
+    out->pressure_pa = bme680_compensate_pressure(&sensor->calib, raw_data.pressure, t_fine);
+    out->temp_c = temp / 100.0f;
+    out->gas_valid = raw_data.gas_valid & raw_data.heat_stab;
+    out->gas_ohms = bme680_calc_gas_res(&sensor->calib, raw_data.gas_res_adc, raw_data.gas_range);
+    
     return ESP_OK;
 }

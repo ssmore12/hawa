@@ -24,6 +24,15 @@ typedef struct {
     int16_t par_p8;
     int16_t par_p9;
     uint8_t par_p10;
+
+    // GAS RESISTANCE CALIBRATION COEFFICIENTS
+    int8_t par_g1;
+    int16_t par_g2;
+    int8_t par_g3;
+    
+    uint8_t res_heat_range;
+    int8_t res_heat_val;
+    int8_t range_sw_err;
 } bme680_calib_t;
 
 typedef struct {
@@ -31,6 +40,22 @@ typedef struct {
     bme680_calib_t calib;
 } bme680_t;
 
+typedef struct {
+    uint32_t temp;
+    uint32_t pressure;
+    uint16_t gas_res_adc;
+    uint8_t gas_range;
+    bool gas_valid;
+    bool heat_stab;
+} bme_raw_t;
+
+typedef struct {
+    float temp_c;
+    uint32_t pressure_pa;
+    uint32_t gas_ohms;
+    bool gas_valid;
+} bme680_data_t;
+
 esp_err_t bme680_init(bme680_t *sensor, i2c_master_dev_handle_t dev);
 esp_err_t bme680_read_chip_id(i2c_master_dev_handle_t dev, uint8_t *id);
-esp_err_t bme680_read(bme680_t * sensor, float *temp_c, uint32_t *pressure_pa);
+esp_err_t bme680_read(bme680_t *sensor, bme680_data_t *data);

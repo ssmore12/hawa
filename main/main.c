@@ -120,17 +120,16 @@ void app_main(void) {
     
 
     int seconds_since_data = 0;
-    uint32_t pressure_pa = 0;
+    bme680_data_t bme_data;
     bool have_pressure = false;
     while (1) {
         if (bme680_ok) {
-            float temp_c;
-            bme_err = bme680_read(&sensor, &temp_c, &pressure_pa);
+            bme_err = bme680_read(&sensor, &bme_data);
             if (bme_err != ESP_OK) {
                 ESP_LOGE("BME680", "Failed to read temp: %s", esp_err_to_name(bme_err));
             } else {
                 have_pressure = true;
-                ESP_LOGI("BME680", "Temp=%.2f °F, Pressure: %.1f hPa", units_c_to_f(temp_c), (unsigned long)pressure_pa / 100.0);
+                ESP_LOGI("BME680", "Temp=%.2f °F, Pressure: %.1f hPa, Gas Resistance: %u Ω", units_c_to_f(bme_data.temp_c), (unsigned long)bme_data.pressure_pa / 100.0, bme_data.gas_ohms);
             }
         }
 
@@ -164,7 +163,7 @@ void app_main(void) {
                 snprintf(line, sizeof(line), "RH: %.2f%%", humidity);
                 oled_draw_string(fb, 0, 20, line);
                 if (have_pressure) {
-                    float pressure = (unsigned long)pressure_pa / 100.0;
+                    float pressure = (unsigned long)bme_data.pressure_pa / 100.0;
                     snprintf(line, sizeof(line), "Press: %.1f hPa", pressure);
                     oled_draw_string(fb, 0, 30, line);
                     ESP_LOGI("SCD41", "Read measurement: CO2=%u ppm, Temp=%.2f °F, RH=%.2f%%, Press: %.1f hPa (err=%d)", co2_raw, temperature, humidity, pressure, err);
