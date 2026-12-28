@@ -82,3 +82,13 @@ Desktop.ini
 
 # Local learning log / handoff notes (not published)
 PROGRESS.md
+
+# KiCad
+*.lck
+*-backups/
+fp-info-cache
+*.kicad_prl
+_autosave-*
+*.kicad_sch-bak
+*.kicad_pcb-bak
+.history/
