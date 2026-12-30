@@ -8,7 +8,7 @@
 #include "units.h"
 #include "oled.h"
 #include "bme680.h"
-
+#include "sps30.h"
 
 typedef struct {
     const char *name;
@@ -20,6 +20,7 @@ static const i2c_expected_t expected[] = {
     {"SCD41", SCD41_I2C_ADDRESS, true},
     {"OLED", OLED_I2C_ADDRESS, true},
     {"BME680", BME680_I2C_ADDRESS, false},
+    {"SPS30", SPS30_I2C_ADDRESS, false},
 };
 
 // Function to check if expected devices are present on the I2C bus
@@ -41,6 +42,18 @@ static int i2c_check_devices(i2c_master_bus_handle_t bus) {
     return missing_required;
 }
 
+// Probe every valid 7-bit address and log the ones that answer
+static void i2c_scan_all(i2c_master_bus_handle_t bus) {
+    int found = 0;
+    for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+        if (i2c_master_probe(bus, addr, 50) == ESP_OK) {
+            ESP_LOGI("I2C", "scan: device answered at 0x%02X", addr);
+            found++;
+        }
+    }
+    ESP_LOGI("I2C", "scan: %d device(s) found", found);
+}
+
 void app_main(void) {    
     i2c_master_bus_config_t bus_config = {
         .i2c_port = I2C_NUM_0,
@@ -58,6 +71,7 @@ void app_main(void) {
     ESP_LOGI("SCD41", "Creating I2C bus...");
     ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &bus));
 
+    i2c_scan_all(bus);
     int missing = i2c_check_devices(bus);
     if (missing > 0) {
         ESP_LOGE("I2C", "%d required device(s) missing, check wiring", missing);
@@ -93,6 +107,34 @@ void app_main(void) {
     ESP_LOGI("OLED", "Adding OLED device to I2C bus...");
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &oled_device_config, &oled_device));
 
+    // add the SPS30 device to the I2C bus (read its identity once, to prove the framing works)
+    i2c_device_config_t sps_device_config = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = SPS30_I2C_ADDRESS,
+        .scl_speed_hz = 100000
+    };
+    i2c_master_dev_handle_t sps_device;
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &sps_device_config, &sps_device));
+    uint8_t sps_major, sps_minor;
+    char sps_serial[33];
+    esp_err_t sps_err = sps30_read_version(sps_device, &sps_major, &sps_minor);
+    if (sps_err != ESP_OK) {
+        ESP_LOGE("SPS30", "version read failed: %s", esp_err_to_name(sps_err));
+    } else {
+        ESP_LOGI("SPS30", "firmware %u.%u", sps_major, sps_minor);
+    }
+    sps_err = sps30_read_serial(sps_device, sps_serial, sizeof(sps_serial));
+    if (sps_err != ESP_OK) {
+        ESP_LOGE("SPS30", "serial read failed: %s", esp_err_to_name(sps_err));
+    } else {
+        ESP_LOGI("SPS30", "serial %s", sps_serial);
+    }
+
+    bool sps_ok = (sps_err == ESP_OK) && (sps30_start_measurement(sps_device) == ESP_OK);
+    if (!sps_ok) {
+        ESP_LOGE("SPS30", "could not start measurement");
+    }
+
     bool oled_ok = (oled_init(oled_device) == ESP_OK);
     uint8_t fb[OLED_FB_SIZE];
     memset(fb, 0, sizeof(fb));
@@ -122,6 +164,8 @@ void app_main(void) {
     int seconds_since_data = 0;
     bme680_data_t bme_data;
     bool have_pressure = false;
+    sps30_data_t pm_latest;
+    bool have_pm = false;
     while (1) {
         if (bme680_ok) {
             bme_err = bme680_read(&sensor, &bme_data);
@@ -133,6 +177,27 @@ void app_main(void) {
             }
         }
 
+
+        if (sps_ok) {
+            bool sps_ready = false;
+            esp_err_t se = sps30_data_ready(sps_device, &sps_ready);
+            if (se != ESP_OK) {
+                ESP_LOGE("SPS30", "data-ready failed: %s", esp_err_to_name(se));
+            } else if (sps_ready) {
+                sps30_data_t pm;
+                se = sps30_read_measurement(sps_device, &pm);
+                if (se == ESP_OK) {
+                    pm_latest = pm;
+                    have_pm = true;
+                }
+                if (se != ESP_OK) {
+                    ESP_LOGE("SPS30", "read failed: %s", esp_err_to_name(se));
+                } else {
+                    ESP_LOGI("SPS30", "PM1.0=%.1f PM2.5=%.1f PM4=%.1f PM10=%.1f ug/m3, size=%.2f um",
+                             pm.pm1_0, pm.pm2_5, pm.pm4_0, pm.pm10, pm.typical_size_um);
+                }
+            }
+        }
 
         seconds_since_data++;
         bool ready = false;
@@ -170,7 +235,16 @@ void app_main(void) {
                 } else {
                     ESP_LOGI("SCD41", "Read measurement: CO2=%u ppm, Temp=%.2f °F, RH=%.2f%%, Press: N/A (err=%d)", co2_raw, temperature, humidity, err);
                 }
-                
+
+                // particles: show the latest SPS30 reading (or dashes until the first one arrives)
+                if (have_pm) {
+                    snprintf(line, sizeof(line), "PM2.5: %.1f ug/m3", pm_latest.pm2_5);
+                    oled_draw_string(fb, 0, 40, line);
+                    snprintf(line, sizeof(line), "PM10: %.1f ug/m3", pm_latest.pm10);
+                    oled_draw_string(fb, 0, 50, line);
+                } else {
+                    oled_draw_string(fb, 0, 40, "PM2.5: --");
+                }
             }
             
             if (oled_ok) {
