@@ -1,36 +1,17 @@
 #include "scd41.h"
+#include "sensirion_common.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-
-#define CRC8_POLYNOMIAL 0x31
-#define CRC8_INIT 0xff
 
 static const uint8_t SCD41_CMD_START_PERIODIC[] = {0x21, 0xB1};
 static const uint8_t SCD41_CMD_STOP_PERIODIC[]  = {0x3F, 0x86};
 static const uint8_t SCD41_CMD_READY_STATUS[]  = {0xE4, 0xB8};
 static const uint8_t SCD41_CMD_READ_MEASUREMENT[]  = {0xEC, 0x05};
 
-static uint8_t sensirion_common_generate_crc(const uint8_t* data, uint16_t count) {
-    uint16_t current_byte;
-    uint8_t crc = CRC8_INIT;
-    uint8_t crc_bit;
-    /* calculates 8-Bit checksum with given polynomial */
-    for (current_byte = 0; current_byte < count; ++current_byte) {
-        crc ^= (data[current_byte]);
-        for (crc_bit = 8; crc_bit > 0; --crc_bit) {
-            if (crc & 0x80)
-                crc = (crc << 1) ^ CRC8_POLYNOMIAL;
-            else
-                crc = (crc << 1);
-        }
-    }
-    return crc;
-}
-
 static esp_err_t scd41_parse_word(const uint8_t *buf, uint16_t *out) {
     // check crc
-    uint8_t crc = sensirion_common_generate_crc(buf, 2);
+    uint8_t crc = sensirion_crc8(buf, 2);
     if (crc != buf[2]) {
         return ESP_ERR_INVALID_CRC;
     }
