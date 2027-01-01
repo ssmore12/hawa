@@ -32,3 +32,6 @@ esp_err_t sps30_data_ready(i2c_master_dev_handle_t dev, bool *ready);
 
 /** Read the 10 measured values. Call only after sps30_data_ready() says true. */
 esp_err_t sps30_read_measurement(i2c_master_dev_handle_t dev, sps30_data_t *out);
+
+/** Run the fan at full speed for 10 s to blow dust out. Measurement mode only; readings pause meanwhile. */
+esp_err_t sps30_start_fan_cleaning(i2c_master_dev_handle_t dev);

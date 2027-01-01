@@ -1,0 +1,2 @@
+# The UI runs in the main task and formats floats with snprintf, which needs more than the 3.5 KB default
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

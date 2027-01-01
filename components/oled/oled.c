@@ -15,30 +15,39 @@ static esp_err_t oled_cmd(i2c_master_dev_handle_t dev, uint8_t cmd) {
     return i2c_master_transmit(dev, buf, 2, 1000);
 }
 
+/*
+ * Copy of what the panel currently shows, one flag per page. A page whose bytes did not change since the
+ * last successful flush is skipped, so a mostly static screen costs a fraction of a full flush.
+ */
+static uint8_t shown[OLED_FB_SIZE];
+static bool shown_valid[OLED_HEIGHT / 8];
+
 esp_err_t oled_flush(i2c_master_dev_handle_t dev, const uint8_t *fb) {
-    esp_err_t err;
-    for(size_t i = 0; i < 8; i++) {
-        err = oled_cmd(dev, 0xB0 | i); // set page address
+    for (size_t page = 0; page < OLED_HEIGHT / 8; page++) {
+        const uint8_t *src = fb + page * OLED_WIDTH;
+        if (shown_valid[page] && memcmp(shown + page * OLED_WIDTH, src, OLED_WIDTH) == 0) {
+            continue;
+        }
+
+        // control byte 0x00 = everything after it is a command: set page, set column (SH1106 starts at 2)
+        uint8_t cmds[4] = {0x00, (uint8_t)(0xB0 | page), 0x02, 0x10};
+        esp_err_t err = i2c_master_transmit(dev, cmds, sizeof(cmds), 1000);
         if (err != ESP_OK) {
+            shown_valid[page] = false;
             return err;
         }
-        err = oled_cmd(dev, 0x02); // set lower column address
-        if (err != ESP_OK) {
-            return err;
-        }
-        err = oled_cmd(dev, 0x10); // set higher column address
-        if (err != ESP_OK) {
-            return err;
-        }
+
         uint8_t buf[1 + OLED_WIDTH];
         buf[0] = 0x40; // control byte for data
-        memcpy(buf + 1, fb + i * OLED_WIDTH, OLED_WIDTH);
+        memcpy(buf + 1, src, OLED_WIDTH);
         err = i2c_master_transmit(dev, buf, sizeof(buf), 1000);
         if (err != ESP_OK) {
+            shown_valid[page] = false;
             return err;
         }
+        memcpy(shown + page * OLED_WIDTH, src, OLED_WIDTH);
+        shown_valid[page] = true;
     }
-
     return ESP_OK;
 }
 
@@ -78,7 +87,16 @@ void oled_draw_string(uint8_t *fb, int x, int y, const char * str) {
     }
 }
 
+esp_err_t oled_set_contrast(i2c_master_dev_handle_t dev, uint8_t contrast) {
+    esp_err_t err = oled_cmd(dev, 0x81);   /* set contrast control */
+    if (err != ESP_OK) {
+        return err;
+    }
+    return oled_cmd(dev, contrast);
+}
+
 esp_err_t oled_init(i2c_master_dev_handle_t dev) {
+    memset(shown_valid, 0, sizeof(shown_valid));   /* the panel contents are unknown after (re)init */
     static const uint8_t oled_init_seq[] = {
         0xAE, // Display off
         0xD5, 0x80, // Set display clock divide ratio/oscillator frequency

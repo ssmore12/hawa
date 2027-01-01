@@ -13,3 +13,6 @@
 esp_err_t oled_init(i2c_master_dev_handle_t dev);
 esp_err_t oled_flush(i2c_master_dev_handle_t dev, const uint8_t *fb);
 void oled_draw_string(uint8_t *fb, int x, int y, const char * str);
+
+/* Contrast 0..255 (maps to the panel brightness). */
+esp_err_t oled_set_contrast(i2c_master_dev_handle_t dev, uint8_t contrast);

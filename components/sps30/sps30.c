@@ -8,6 +8,7 @@
 #define SPS30_CMD_START_MEASUREMENT 0x0010
 #define SPS30_CMD_STOP_MEASUREMENT  0x0104
 #define SPS30_CMD_DATA_READY        0x0202
+#define SPS30_CMD_START_FAN_CLEAN   0x5607
 #define SPS30_CMD_READ_MEASUREMENT  0x0300
 #define SPS30_CMD_READ_SERIAL  0xD033
 #define SPS30_CMD_READ_VERSION 0xD100
@@ -134,4 +135,8 @@ esp_err_t sps30_read_measurement(i2c_master_dev_handle_t dev, sps30_data_t *out)
         dst[i] = sps30_float_from_be(&w[i * 4]);
     }
     return ESP_OK;
+}
+
+esp_err_t sps30_start_fan_cleaning(i2c_master_dev_handle_t dev) {
+    return sps30_write_cmd(dev, SPS30_CMD_START_FAN_CLEAN);
 }
