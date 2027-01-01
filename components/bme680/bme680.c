@@ -31,7 +31,7 @@
 #define BME680_REG_GAS_WAIT_0 0x64
 #define BME680_REG_GAS_WAIT_VAL 0x65 // 150ms
 #define BME680_REG_CTRL_GAS_1 0x71
-#define BME680_REG_GAS_1_VAL 0x10 // run_gas = 1 and nb_conv = 0
+#define BME680_GAS_1_RUN_GAS (1 << 4) // ctrl_gas_1: run_gas; nb_conv (bits 3:0) stays 0 = heater profile 0
 
 #define BME680_REG_GAS_R_MSB 0x2A
 
@@ -244,11 +244,16 @@ esp_err_t bme680_init(bme680_t *sensor, i2c_master_dev_handle_t dev) {
         return err;
     }
 
-    err = bme680_write_reg(dev, BME680_REG_CTRL_GAS_1, BME680_REG_GAS_1_VAL);
-    if (err != ESP_OK) {
-        return err;
-    }
+    // Write "off" explicitly: the chip keeps its registers when only the ESP32 resets
+    return bme680_set_gas_enabled(sensor, false);
+}
 
+esp_err_t bme680_set_gas_enabled(bme680_t *sensor, bool on) {
+    // In forced mode the heater only runs during the gas phase, so clearing run_gas also keeps it cold
+    esp_err_t err = bme680_write_reg(sensor->dev, BME680_REG_CTRL_GAS_1, on ? BME680_GAS_1_RUN_GAS : 0);
+    if (err == ESP_OK) {
+        sensor->gas_enabled = on;
+    }
     return err;
 }
 
@@ -264,8 +269,9 @@ esp_err_t bme680_read(bme680_t *sensor, bme680_data_t *out) {
     int32_t temp = bme680_compensate_temp(&sensor->calib, raw_data.temp, &t_fine);
     out->pressure_pa = bme680_compensate_pressure(&sensor->calib, raw_data.pressure, t_fine);
     out->temp_c = temp / 100.0f;
-    out->gas_valid = raw_data.gas_valid & raw_data.heat_stab;
-    out->gas_ohms = bme680_calc_gas_res(&sensor->calib, raw_data.gas_res_adc, raw_data.gas_range);
+    // With gas off the gas registers can still hold an old result, so do not report them
+    out->gas_valid = sensor->gas_enabled && raw_data.gas_valid && raw_data.heat_stab;
+    out->gas_ohms = out->gas_valid ? bme680_calc_gas_res(&sensor->calib, raw_data.gas_res_adc, raw_data.gas_range) : 0;
     
     return ESP_OK;
 }

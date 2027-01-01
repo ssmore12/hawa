@@ -95,6 +95,10 @@ esp_err_t oled_set_contrast(i2c_master_dev_handle_t dev, uint8_t contrast) {
     return oled_cmd(dev, contrast);
 }
 
+esp_err_t oled_set_power(i2c_master_dev_handle_t dev, bool on) {
+    return oled_cmd(dev, on ? 0xAF : 0xAE);
+}
+
 esp_err_t oled_init(i2c_master_dev_handle_t dev) {
     memset(shown_valid, 0, sizeof(shown_valid));   /* the panel contents are unknown after (re)init */
     static const uint8_t oled_init_seq[] = {

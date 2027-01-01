@@ -16,3 +16,6 @@ void oled_draw_string(uint8_t *fb, int x, int y, const char * str);
 
 /* Contrast 0..255 (maps to the panel brightness). */
 esp_err_t oled_set_contrast(i2c_master_dev_handle_t dev, uint8_t contrast);
+
+/* Turn the panel on or off. Off is fully dark and low power; the picture memory and settings are kept. */
+esp_err_t oled_set_power(i2c_master_dev_handle_t dev, bool on);

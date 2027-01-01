@@ -13,7 +13,7 @@
 #define FB_W OLED_WIDTH
 
 static const char *const MENU_NAMES[MENU_COUNT] = {
-    "Units", "Brightness", "Screen timeout", "VOC sensor", "CO2 auto-cal",
+    "Check VOC", "Units", "Brightness", "Screen timeout", "CO2 auto-cal",
     "Calibrate CO2", "Clean fan now", "Display off", "About",
 };
 static const char *const TIMEOUT_NAMES[TIMEOUT_COUNT] = {"off", "1 min", "5 min"};
@@ -107,6 +107,22 @@ static float fraction_of(uint32_t part, uint32_t whole) {
 
 /* ---- home ---- */
 
+/* The sensor still answers but sends nothing new: keep the old numbers and say how old they are. */
+static void stale_banner(uint8_t *fb, const ui_state_t *ui, const screen_data_t *d) {
+    bool co2 = d->have_co2 && d->co2_age_s > SCREENS_STALE_S;
+    bool pm = d->have_pm && d->pm_age_s > SCREENS_STALE_S && ui->boot_ms >= UI_PM_WARMUP_MS;
+    if (!co2 && !pm) return;
+    uint32_t age = co2 ? d->co2_age_s : 0;
+    if (pm && d->pm_age_s > age) age = d->pm_age_s;
+    char when[12], buf[32];
+    if (age < 100) snprintf(when, sizeof(when), "%lus", (unsigned long)age);
+    else if (age < 6000) snprintf(when, sizeof(when), "%lum", (unsigned long)(age / 60));
+    else snprintf(when, sizeof(when), "%luh", (unsigned long)(age / 3600 > 999 ? 999 : age / 3600));
+    snprintf(buf, sizeof(buf), "NO NEW %s %s", co2 && pm ? "DATA" : (co2 ? "CO2" : "PM2.5"), when);
+    gfx_rfill(fb, 1, 0, 126, 10);
+    gfx_text(fb, (FB_W - gfx_text_width(buf, 1)) / 2, 1, buf, 1, GFX_TEXT_DARK);
+}
+
 static void draw_home(uint8_t *fb, const ui_state_t *ui, const screen_data_t *d, uint32_t now_ms) {
     char buf[24];
     gfx_text(fb, 2, 1, "CO2", 1, GFX_TEXT_NORMAL);
@@ -145,6 +161,7 @@ static void draw_home(uint8_t *fb, const ui_state_t *ui, const screen_data_t *d,
     else if (s->pressure_inhg) snprintf(buf, sizeof(buf), "%.2finHg", d->pressure_pa * 0.0002953f);
     else snprintf(buf, sizeof(buf), "%.0fhPa", d->pressure_pa / 100.0f);
     gfx_text_right(fb, 126, 45, buf, 1);
+    stale_banner(fb, ui, d);
 }
 
 /* ---- menu and settings ---- */
@@ -162,7 +179,6 @@ static void draw_menu(uint8_t *fb, const ui_state_t *ui, uint32_t now_ms) {
         const char *value = NULL;
         switch ((menu_item_t)idx) {
         case MENU_TIMEOUT: value = TIMEOUT_NAMES[s->timeout]; break;
-        case MENU_VOC:     value = s->voc_on ? "on" : "off"; break;
         case MENU_ASC:     value = s->asc_on ? "on" : "off"; break;
         default: break;
         }
@@ -254,8 +270,93 @@ static void draw_calibrating(uint8_t *fb, const ui_state_t *ui) {
     gfx_pill(fb, 2, 56, 124, 7, fraction_of(ui->screen_ms, UI_RECAL_MS));
 }
 
-static void draw_screen_off(uint8_t *fb) {
-    gfx_fill_rect(fb, 125, 61, 2, 2, true);   /* heartbeat dot: the panel stays on, just blank */
+/* ---- sensor problems while running ---- */
+
+static void draw_err_sensor(uint8_t *fb, const ui_state_t *ui, const screen_data_t *d) {
+    static const char *const names[SENSOR_COUNT] = {"SCD41", "BME680", "SPS30"};
+    gfx_icon(fb, GFX_ICON_WARN, 0, 0, 1);
+    text_fmt(fb, 14, 1, 1, "%s error", names[ui->fault_sensor]);
+    gfx_wave(fb, 0, 127, 10, 1, 18, 0);
+    gfx_text(fb, 0, 14, "Not responding", 1, GFX_TEXT_NORMAL);
+    int left = d->retry_s[ui->fault_sensor];
+    if (left > 0) text_fmt(fb, 0, 24, 1, "Retrying in %d s...", left);
+    else gfx_text(fb, 0, 24, "Retrying...", 1, GFX_TEXT_NORMAL);
+    gfx_text(fb, 0, 40, "Check wiring:", 1, GFX_TEXT_NORMAL);
+    gfx_text(fb, 0, 50, "SDA=GPIO4 SCL=GPIO5", 1, GFX_TEXT_NORMAL);
+}
+
+static void draw_no_sensors(uint8_t *fb, const ui_state_t *ui, uint32_t now_ms) {
+    gfx_icon(fb, GFX_ICON_WARN, 59, 2, 1);
+    gfx_text_center(fb, 15, "No sensors found", 1);
+    gfx_text_center(fb, 29, "Check power", 1);
+    gfx_text_center(fb, 39, "and wires", 1);
+    choices(fb, now_ms, "Retry", "Skip", ui->cursor, 56);
+}
+
+/* ---- Check VOC ---- */
+
+static void draw_voc_warm(uint8_t *fb, const ui_state_t *ui, uint32_t now_ms) {
+    header(fb, "Check VOC");
+    char buf[16];
+    time_left(buf, sizeof(buf), UI_VOC_WARM_MS, ui->screen_ms);
+    gfx_text_right(fb, 127, 0, buf, 1);
+
+    float breath = sinf((float)(now_ms % 4000) / 4000.0f * 2.0f * 3.14159265f);   /* one breath every 4 s */
+    int r = 10 + (int)lroundf(4.0f * breath);
+    gfx_circle(fb, 22, 32, r);
+    gfx_disc(fb, 22, 32, r > 7 ? r - 5 : 2);
+
+    gfx_text(fb, 48, 20, "Warming up", 1, GFX_TEXT_NORMAL);
+    gfx_text(fb, 48, 31, "Keep me in", 1, GFX_TEXT_NORMAL);
+    gfx_text(fb, 48, 41, "clean air", 1, GFX_TEXT_NORMAL);
+    gfx_text(fb, 58, 56, "Cancel", 1, GFX_TEXT_NORMAL);
+    cursor(fb, 48, 56, now_ms);
+}
+
+#define VOC_SAME_BAND 0.2f     /* within about 13-15 % of the baseline resistance counts as the same air */
+#define VOC_GRACE_MS  5000     /* the first live reading can take a moment; do not call it a fault yet */
+
+static void draw_voc_live(uint8_t *fb, const ui_state_t *ui, const screen_data_t *d, uint32_t now_ms) {
+    header(fb, "Check VOC");
+    float level = d->have_voc ? d->voc_level : 0.0f;
+
+    /* the wave is the baseline; the bubble rises above it for more VOCs and sinks for fewer */
+    gfx_wave(fb, 0, 43, 32, 1, 18, (float)(now_ms % 4000) / 4000.0f * 2.0f * 3.14159265f);
+    int y = 32 - (int)lroundf(level * 14.0f);
+    gfx_fill_rect(fb, 15, y - 6, 13, 13, false);
+    gfx_circle(fb, 21, y, 5);
+    gfx_disc(fb, 21, y, 2);
+
+    const char *big, *small;
+    if (!d->have_voc) {
+        bool fault = ui->screen_ms > VOC_GRACE_MS;
+        big = fault ? "No" : "...";
+        small = fault ? "reading" : "";
+    } else if (ui->screen_ms < ui->notice_until_ms) {
+        big = "New"; small = "baseline";
+    } else if (level > VOC_SAME_BAND) {
+        big = "More"; small = "VOCs";
+    } else if (level < -VOC_SAME_BAND) {
+        big = "Fewer"; small = "VOCs";
+    } else {
+        big = "Same"; small = "air";
+    }
+    gfx_text(fb, 52, 16, big, 2, GFX_TEXT_NORMAL);
+    gfx_text(fb, 52, 35, small, 1, GFX_TEXT_NORMAL);
+    choices(fb, now_ms, "Reset", "Done", ui->cursor, 56);
+}
+
+/* Travel back and forth between 0 and range at px_per_s. */
+static int bounce(uint32_t now_ms, int px_per_s, int range) {
+    int p = (int)((uint64_t)now_ms * (uint64_t)px_per_s / 1000 % (uint64_t)(2 * range));
+    return p > range ? 2 * range - p : p;
+}
+
+/* Sleep: "Hawa" drifts around like the DVD logo, which also spreads the wear over the whole OLED. */
+static void draw_sleep(uint8_t *fb, uint32_t now_ms) {
+    int x = bounce(now_ms, 12, FB_W - gfx_text_width("Hawa", 2));
+    int y = bounce(now_ms, 9, OLED_HEIGHT - 7 * 2);
+    gfx_text(fb, x, y, "Hawa", 2, GFX_TEXT_NORMAL);
 }
 
 /* ---- entry points ---- */
@@ -265,6 +366,8 @@ void screens_draw(uint8_t *fb, const ui_state_t *ui, const screen_data_t *data, 
     switch (ui->screen) {
     case SCR_SPLASH:      draw_splash(fb, ui->screen_ms); break;
     case SCR_PROBE:       draw_probe(fb, ui, data, now_ms); break;
+    case SCR_NO_SENSORS:  draw_no_sensors(fb, ui, now_ms); break;
+    case SCR_ERR_SENSOR:  draw_err_sensor(fb, ui, data); break;
     case SCR_WARM_CO2:    draw_warm_co2(fb, ui); break;
     case SCR_HOME:        draw_home(fb, ui, data, now_ms); break;
     case SCR_MENU:        draw_menu(fb, ui, now_ms); break;
@@ -273,19 +376,24 @@ void screens_draw(uint8_t *fb, const ui_state_t *ui, const screen_data_t *data, 
     case SCR_CALIB:       draw_calib(fb, ui, now_ms); break;
     case SCR_CALIBRATING: draw_calibrating(fb, ui); break;
     case SCR_FAN:         draw_fan(fb, ui); break;
+    case SCR_VOC_WARM:    draw_voc_warm(fb, ui, now_ms); break;
+    case SCR_VOC_LIVE:    draw_voc_live(fb, ui, data, now_ms); break;
     case SCR_ABOUT:       draw_about(fb); break;
-    case SCR_SCREEN_OFF:  draw_screen_off(fb); break;
+    case SCR_SLEEP:       draw_sleep(fb, now_ms); break;
+    case SCR_DISPLAY_OFF: break;   /* the panel is off; leave a blank frame for the moment it wakes */
     default: break;
     }
 }
 
 uint32_t screens_animation_interval_ms(screen_t screen) {
     switch (screen) {
+    case SCR_SLEEP:                       return 40;    /* slow drift, 1 px at a time; few pages change */
     case SCR_SPLASH:                      return 40;    /* particles: smooth motion */
+    case SCR_VOC_WARM: case SCR_VOC_LIVE: return 100;   /* breathing bubble, moving wave */
     case SCR_HOME:                        return 100;   /* wave and hourglass; only a few pages change */
-    case SCR_MENU: case SCR_UNITS: case SCR_CALIB: case SCR_PROBE:
+    case SCR_MENU: case SCR_UNITS: case SCR_CALIB: case SCR_PROBE: case SCR_NO_SENSORS:
                                           return 200;   /* the nudging > cursor */
-    case SCR_WARM_CO2: case SCR_FAN: case SCR_CALIBRATING:
+    case SCR_WARM_CO2: case SCR_FAN: case SCR_CALIBRATING: case SCR_ERR_SENSOR:
                                           return 250;   /* progress bars and countdowns */
     default:                              return 0;
     }

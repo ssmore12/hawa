@@ -38,6 +38,7 @@ typedef struct {
 typedef struct {
     i2c_master_dev_handle_t dev;
     bme680_calib_t calib;
+    bool gas_enabled;   // what we last told the chip (run_gas)
 } bme680_t;
 
 typedef struct {
@@ -59,3 +60,7 @@ typedef struct {
 esp_err_t bme680_init(bme680_t *sensor, i2c_master_dev_handle_t dev);
 esp_err_t bme680_read_chip_id(i2c_master_dev_handle_t dev, uint8_t *id);
 esp_err_t bme680_read(bme680_t *sensor, bme680_data_t *data);
+
+// Gas measurement (and its heater) on or off. Off after bme680_init. While off, bme680_read reports
+// gas_valid = false and gas_ohms = 0; temperature and pressure are not affected.
+esp_err_t bme680_set_gas_enabled(bme680_t *sensor, bool on);
