@@ -9,6 +9,10 @@
 #include "oled.h"
 #include "bme680.h"
 #include "sps30.h"
+#include "buttons.h"
+#include "freertos/queue.h"
+
+static QueueHandle_t button_queue;
 
 typedef struct {
     const char *name;
@@ -54,7 +58,25 @@ static void i2c_scan_all(i2c_master_bus_handle_t bus) {
     ESP_LOGI("I2C", "scan: %d device(s) found", found);
 }
 
-void app_main(void) {    
+static void button_task(void *args) {
+    TickType_t last = xTaskGetTickCount();
+    while (true) {
+        button_id_t b = buttons_poll();
+        if (b != BTN_NONE) {
+            xQueueSend(button_queue, &b, 0);
+        }
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(BUTTONS_POLL_MS));
+    }
+}
+
+void app_main(void) {
+    ESP_ERROR_CHECK(buttons_init());
+    button_queue = xQueueCreate(8, sizeof(button_id_t));
+    if (button_queue == NULL) { ESP_LOGE("BUTTONS", "queue create failed"); return; }
+    if (xTaskCreate(button_task, "buttons", 2048, NULL, 5, NULL) != pdPASS) {
+        ESP_LOGE("BUTTONS", "task create failed"); return;
+    }
+
     i2c_master_bus_config_t bus_config = {
         .i2c_port = I2C_NUM_0,
         .sda_io_num = GPIO_NUM_4,
@@ -167,6 +189,10 @@ void app_main(void) {
     sps30_data_t pm_latest;
     bool have_pm = false;
     while (1) {
+        button_id_t b;
+        while (xQueueReceive(button_queue, &b, 0) == pdTRUE) {
+            ESP_LOGI("BUTTONS", "%d pressed", b);
+        }
         if (bme680_ok) {
             bme_err = bme680_read(&sensor, &bme_data);
             if (bme_err != ESP_OK) {
